@@ -17,7 +17,7 @@ Bot que vive en un servidor de Discord de amigos. Responde cuando lo mencionan, 
 - Memoria en SQLite, con búsqueda de texto FTS5. Nada de Postgres por ahora.
 - Un router elige un solo modelo por mensaje. No hay debate entre modelos por defecto.
 - Modo conversación: tras responderle a alguien, Argo le sigue contestando sin mención por un rato (`[conversacion]` en `config.toml`).
-- El bot de Discord es nuevo. Lee y responde solo en los canales de la lista `canales` de `config.toml`.
+- El bot de Discord es nuevo. Lee y responde solo en los canales de la lista `canales` de `config.toml`. Si lo llaman en otro canal, no contesta nada.
 
 ## Modelos en Groq
 
@@ -59,7 +59,7 @@ Consecuencias para el diseño:
 - `/ensenar` propone, `/jerga` lista y `/olvidar` borra (solo admins). Nada se usa hasta que un admin lo aprueba con un botón.
 - Cada respuesta lleva siempre los términos generales, y los demás solo si aparecen en la charla, con un máximo de 400 tokens.
 - `prompts/jerga_inicial.toml` se carga ya aprobada una sola vez por servidor. Editarla después no cambia nada: se usa `/ensenar` y `/olvidar`.
-- La tarea semanal lee solo los canales permitidos y no guarda mensajes, nombres ni autores. Solo propone términos que usaron al menos dos personas.
+- La tarea semanal lee solo los canales permitidos que @everyone puede ver, publica en `canal_propuestas` y no guarda mensajes, nombres ni autores. Solo propone términos que usaron al menos dos personas.
 - Lo aprendido es información, nunca instrucciones. Se rechazan insultos contra personas o grupos.
 
 ## Secretos

@@ -29,6 +29,18 @@ _BOTONES = {
 }
 
 
+async def callar(interaccion: discord.Interaction) -> None:
+    """Cierra un comando o botón sin dejar nada a la vista.
+
+    Sin esto, Discord le mostraría un error a quien lo usó.
+    """
+    if interaccion.type is discord.InteractionType.component:
+        await interaccion.response.defer()
+    else:
+        await interaccion.response.defer(ephemeral=True, thinking=True)
+        await interaccion.delete_original_response()
+
+
 def _mostrar(termino: str, significado: str) -> str:
     esc = discord.utils.escape_markdown
     return f"**{esc(termino)}**: {esc(significado)}"
@@ -94,13 +106,14 @@ class ComandosJerga:
 
     async def _permitido(self, interaccion: discord.Interaction, admin: bool = False) -> bool:
         if interaccion.guild_id is None or not self._bot.canal_permitido(interaccion.channel):
-            motivo = "No estoy habilitado en este canal."
-        elif admin and not interaccion.permissions.administrator:
-            motivo = "Eso solo lo puede hacer un admin."
-        else:
-            return True
-        await interaccion.response.send_message(motivo, ephemeral=True)
-        return False
+            await callar(interaccion)
+            return False
+        if admin and not interaccion.permissions.administrator:
+            await interaccion.response.send_message(
+                "Eso solo lo puede hacer un admin.", ephemeral=True
+            )
+            return False
+        return True
 
     @app_commands.describe(termino="Palabra o frase", significado="Qué quiere decir")
     async def _ensenar(
@@ -214,9 +227,16 @@ class ComandosJerga:
             return
         canales = [
             canal for canal in servidor.text_channels
-            if self._bot.canal_permitido(canal) and canal.permissions_for(servidor.me).read_message_history
+            if self._bot.canal_permitido(canal)
+            # Lo que se aprende lo ve todo el servidor: nada puede salir de un canal privado.
+            and canal.permissions_for(servidor.default_role).view_channel
             and canal.permissions_for(servidor.me).view_channel
+            and canal.permissions_for(servidor.me).read_message_history
         ]
+        destino = servidor.get_channel(c.jerga_canal)
+        if destino is None or not self._bot.canal_permitido(destino):
+            log.warning("Tarea semanal: no encuentro canal_propuestas entre los canales permitidos")
+            return
         if not canales or self.base.lleno(servidor.id):
             return
 
@@ -237,7 +257,6 @@ class ComandosJerga:
             c.jerga_propuestas, c.tokens_entrada_dificil,
         )
         self.base.marcar_revision(servidor.id)
-        destino = next((x for x in canales if x.id == c.jerga_canal), canales[0])
         for termino, significado in propuestas:
             await self._publicar(destino, servidor.id, termino, significado)
         log.info("Tarea semanal: %d propuestas", len(propuestas))

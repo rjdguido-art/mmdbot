@@ -20,6 +20,7 @@ from argo.uso import DIA
 from test_argo import CANAL, RAIZ, Charla, Reloj, claves  # noqa: F401
 
 S = 7  # servidor
+PUBLICO = 1588648507139424257  # #argo-chat
 
 
 def t(termino, significado="algo", general=False, id_=1):
@@ -203,6 +204,7 @@ def interaccion(bot, canal=CANAL, admin=False, servidor=S):
     i.response.defer = AsyncMock()
     i.response.edit_message = AsyncMock()
     i.edit_original_response = AsyncMock()
+    i.delete_original_response = AsyncMock()
     i.followup.send = AsyncMock()
     return i
 
@@ -255,7 +257,9 @@ def test_ensenar_rechazos(bot):
     async def correr():
         fuera = interaccion(bot, canal=5)
         await bot.jerga._ensenar(fuera, "tuani", "bueno")
-        assert "canal" in fuera.response.send_message.call_args.args[0]
+        fuera.response.send_message.assert_not_awaited()
+        fuera.edit_original_response.assert_not_awaited()
+        fuera.delete_original_response.assert_awaited_once()
         malo = interaccion(bot)
         await bot.jerga._ensenar(malo, "cochón", "insulto")
         assert "insulto" in malo.response.send_message.call_args.args[0]
@@ -302,12 +306,14 @@ def test_tarea_semanal(bot):
         ana, beto = persona(2, "Ana"), persona(3, "Beto")
         leidos = []
 
-        def canal(id_, puede=True):
+        todos = object()
+
+        def canal(id_, puede=True, publico=True):
             c = MagicMock(id=id_)
             c.name = "x"
             c.send = AsyncMock()
-            c.permissions_for.return_value = discord.Permissions(
-                view_channel=puede, read_message_history=puede)
+            c.permissions_for.side_effect = lambda quien: discord.Permissions(
+                view_channel=publico if quien is todos else puede, read_message_history=puede)
 
             async def history(**_):
                 leidos.append(id_)
@@ -317,8 +323,9 @@ def test_tarea_semanal(bot):
             c.history = history
             return c
 
-        bueno, ajeno, cerrado = canal(CANAL), canal(5), canal(1569771516613230803, puede=False)
-        servidor = MagicMock(id=S, text_channels=[ajeno, cerrado, bueno])
+        publico, ajeno, privado = canal(PUBLICO), canal(5), canal(CANAL, publico=False)
+        servidor = MagicMock(id=S, text_channels=[ajeno, privado, publico], default_role=todos)
+        servidor.get_channel = {PUBLICO: publico, CANAL: privado, 5: ajeno}.get
         bot.router = router([{"termino": "tuani", "significado": "bueno"}], [{"n": 1, "ok": True}])
 
         await bot.jerga.revisar_servidor(servidor)  # la primera vez solo empieza a contar
@@ -327,15 +334,16 @@ def test_tarea_semanal(bot):
         assert leidos == []
         reloj.t += 1
         await bot.jerga.revisar_servidor(servidor)
-        assert leidos == [CANAL]
-        bueno.send.assert_awaited_once()
+        assert leidos == [PUBLICO]  # #argo es privado: no se lee, pero ahí van las propuestas
+        privado.send.assert_awaited_once()
+        publico.send.assert_not_awaited()
         ajeno.send.assert_not_awaited()
         enviado = bot.router.responder.call_args_list[0].args[0][1]["content"]
         assert "Ana" not in enviado and "Beto" not in enviado
         assert bot.jerga.base.aprobados(S) == [] and bot.jerga.base.conocido(S, "tuani")
 
         await bot.jerga.revisar_servidor(servidor)  # no repite en la misma semana
-        assert leidos == [CANAL]
+        assert leidos == [PUBLICO]
         volcado = "\n".join(bot.jerga.base._db.iterdump())
         assert "qué tuani" not in volcado and "Ana" not in volcado
     asyncio.run(correr())
@@ -382,4 +390,16 @@ def test_jerga_inicial_solo_en_servidores_con_canal_permitido(bot):
         await bot.on_ready()
         await bot.on_ready()  # Discord puede repetirlo al reconectar
         assert len(bot.jerga.base.aprobados(7)) == 30 and bot.jerga.base.aprobados(8) == []
+    asyncio.run(correr())
+
+
+def test_boton_en_canal_no_permitido_no_contesta(bot):
+    async def correr():
+        id_ = bot.jerga.base.proponer(S, "tuani", "bueno")
+        i = interaccion(bot, canal=5, admin=True)
+        i.type = discord.InteractionType.component
+        await bot.jerga.resolver(i, "aprobar", id_)
+        i.response.send_message.assert_not_awaited()
+        i.response.edit_message.assert_not_awaited()
+        assert bot.jerga.base.aprobados(S) == []
     asyncio.run(correr())

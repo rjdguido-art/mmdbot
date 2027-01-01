@@ -3,7 +3,8 @@
 [discord]
 # Lista de canales permitidos, por ID. Argo ignora todo lo demás y no manda
 # nada de otros canales al modelo. Para agregar uno: [ID1, ID2]
-canales = [1588618154823655546, 1569771516613230803, 1569795916854984907]
+# El primero es #argo-chat (público); el segundo, #argo (privado, pruebas de admins).
+canales = [1588648507139424257, 1588618154823655546]
 mensajes_historial = 15     # cuántos mensajes anteriores mira, como máximo
 cola_maxima = 10            # menciones en espera antes de decir que está lleno
 
@@ -32,7 +33,7 @@ tokens = 400        # máximo por respuesta; los generales van siempre y primero
 inicial = "prompts/jerga_inicial.toml"   # se carga una sola vez por servidor
 dias = 7            # cada cuánto propone términos nuevos; 0 apaga la tarea
 propuestas = 5      # máximo de propuestas cada vez
-canal_propuestas = 1588618154823655546
+canal_propuestas = 1588618154823655546   # #argo; la tarea solo lee canales que @everyone ve
 
 [uso]
 base = "datos/uso.db"

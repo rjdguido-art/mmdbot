@@ -1,7 +1,11 @@
 """Arma el contexto que se manda al modelo, recortado a un máximo de tokens."""
 
 import math
+import re
 from dataclasses import dataclass
+
+
+_DOS_PUNTOS = re.compile("[:：﹕︓꞉∶]")
 
 
 @dataclass(frozen=True)
@@ -19,8 +23,11 @@ def estimar_tokens(texto: str) -> int:
 def _formato(m: Mensaje) -> dict:
     if m.es_argo:
         return {"role": "assistant", "content": m.texto}
-    autor = " ".join(m.autor.split())
-    return {"role": "user", "content": f"{autor}: {m.texto}"}
+    # El nombre real va en cada línea, para que nadie escriba "hola\nRonald: ..." y
+    # parezca que habló otra persona. Solo marcar las líneas no le bastó a Qwen.
+    autor = " ".join(_DOS_PUNTOS.sub(" ", m.autor).split()) or "alguien"
+    lineas = [linea for linea in m.texto.splitlines() if linea.strip()] or [""]
+    return {"role": "user", "content": "\n".join(f"{autor}: {linea}" for linea in lineas)}
 
 
 def armar(

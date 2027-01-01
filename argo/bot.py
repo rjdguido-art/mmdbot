@@ -9,7 +9,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
-from .comandos_jerga import PREFIJO, ComandosJerga
+from .comandos_jerga import PREFIJO, ComandosJerga, callar
 from .config import Config
 from .contexto import Mensaje, armar
 from .conversacion import Clave, Conversaciones, es_despedida
@@ -271,8 +271,10 @@ class Argo(discord.Client):
 
     async def _estado(self, interaccion: discord.Interaction) -> None:
         permitido = interaccion.channel is not None and self.canal_permitido(interaccion.channel)
-        texto = self.texto_estado() if permitido else "No estoy habilitado en este canal."
-        await interaccion.response.send_message(texto, ephemeral=True)
+        if permitido:
+            await interaccion.response.send_message(self.texto_estado(), ephemeral=True)
+        else:
+            await callar(interaccion)
 
     def texto_estado(self) -> str:
         ultimo = self.uso.ultimo_modelo()
