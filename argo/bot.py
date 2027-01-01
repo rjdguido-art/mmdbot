@@ -126,6 +126,8 @@ class Argo(discord.Client):
             canales = [c for c in servidor.text_channels if self.canal_permitido(c)]
             if not canales:
                 log.warning("En %s no veo ninguno de los canales configurados", servidor.name)
+            else:
+                self.jerga.cargar_inicial(servidor.id)
             for canal in canales:
                 if canal.permissions_for(servidor.me).is_superset(PERMISOS):
                     log.info("Escucho en #%s de %s", canal.name, servidor.name)
@@ -240,7 +242,7 @@ class Argo(discord.Client):
                 glosario = armar_glosario(
                     self.jerga.base.aprobados(mensaje.guild.id),
                     "\n".join(m.texto for m in [*historial, actual]),
-                    c.jerga_tokens, c.jerga_generales,
+                    c.jerga_tokens,
                 )
                 texto = await self.router.responder(
                     armar(c.prompt, historial, actual, maximo, glosario), tipo

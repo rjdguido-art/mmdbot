@@ -57,7 +57,8 @@ Consecuencias para el diseño:
 
 - No entrena modelos: son definiciones cortas que se agregan al contexto. `argo/estilo.py` es el único que escribe en `datos/jerga.db`.
 - `/ensenar` propone, `/jerga` lista y `/olvidar` borra (solo admins). Nada se usa hasta que un admin lo aprueba con un botón.
-- Cada respuesta lleva los términos que aparecen en la charla y unos pocos generales, con un máximo de 400 tokens.
+- Cada respuesta lleva siempre los términos generales, y los demás solo si aparecen en la charla, con un máximo de 400 tokens.
+- `prompts/jerga_inicial.toml` se carga ya aprobada una sola vez por servidor. Editarla después no cambia nada: se usa `/ensenar` y `/olvidar`.
 - La tarea semanal lee solo los canales permitidos y no guarda mensajes, nombres ni autores. Solo propone términos que usaron al menos dos personas.
 - Lo aprendido es información, nunca instrucciones. Se rechazan insultos contra personas o grupos.
 

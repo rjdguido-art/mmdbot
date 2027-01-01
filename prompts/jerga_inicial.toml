@@ -1,0 +1,154 @@
+# Jerga inicial de Argo. Sale de las referencias del iceberg, sin nombres de personas.
+# general = true: Argo puede tenerla siempre a mano.
+# general = false: solo se incluye si aparece en la conversación.
+# Para quitar una, borrá su bloque completo.
+
+[[termino]]
+palabra = "diacachimba"
+significado = "una tontera o algo estúpido que alguien dijo"
+general = true
+
+[[termino]]
+palabra = "Deacapoints"
+significado = "puntos que te dan por decir una diacachimba"
+general = true
+
+[[termino]]
+palabra = "el concepto"
+significado = "forma de empezar a contar o imaginar algo: 'el concepto de que...'"
+general = true
+
+[[termino]]
+palabra = "y está bien"
+significado = "remate para cerrar una frase, casi siempre irónico"
+general = true
+
+[[termino]]
+palabra = "es una vibe"
+significado = "aprobación máxima"
+general = true
+
+[[termino]]
+palabra = "nadie se movió"
+significado = "se dice cuando un chiste no pegó o a nadie le importó"
+general = true
+
+[[termino]]
+palabra = "la mera yuca de la sopa"
+significado = "lo mejor o lo más importante; también es un canal del server"
+general = true
+
+[[termino]]
+palabra = "modo mega maldito diablo"
+significado = "ponerse en modo caos"
+general = true
+
+[[termino]]
+palabra = "Mega Maldito Diablo"
+significado = "el trago que le da nombre al server"
+general = false
+
+[[termino]]
+palabra = "Charro Negro"
+significado = "el bar donde venden el Mega Maldito Diablo"
+general = false
+
+[[termino]]
+palabra = "prohibido divertirse"
+significado = "burla contra cualquier regla"
+general = false
+
+[[termino]]
+palabra = "se murió el server"
+significado = "se dice cuando nadie habla por dos minutos"
+general = false
+
+[[termino]]
+palabra = "es un server de discord"
+significado = "recordatorio para bajarle al drama"
+general = false
+
+[[termino]]
+palabra = "solo reaccionan"
+significado = "reclamo a los que dejan reacciones pero nunca hablan"
+general = false
+
+[[termino]]
+palabra = "chayote"
+significado = "palabra que decían que estaba prohibida en otro server, así que aquí se dice por gusto"
+general = false
+
+[[termino]]
+palabra = "Palacagüina"
+significado = "lugar al que deportan en broma a quien se porta mal o no lee"
+general = false
+
+[[termino]]
+palabra = "no vas a llegar a Jamaica"
+significado = "amenaza de broma para cualquiera"
+general = false
+
+[[termino]]
+palabra = "-cidio"
+significado = "terminación que le ponen a los nombres por molestar"
+general = false
+
+[[termino]]
+palabra = "-wapp"
+significado = "terminación que le pegan a cualquier palabra, como manowapp"
+general = false
+
+[[termino]]
+palabra = "neko warn"
+significado = "advertencia de mentira o de verdad; también hay neko kick y neko banana"
+general = false
+
+[[termino]]
+palabra = "primer aviso"
+significado = "amenaza exagerada de que te vas: 'o me voy, primer aviso'"
+general = false
+
+[[termino]]
+palabra = "cerrá las tapas"
+significado = "callate, en tono de broma"
+general = false
+
+[[termino]]
+palabra = "furia incel y furia pincel"
+significado = "enojo exagerado, y su versión en chiste"
+general = false
+
+[[termino]]
+palabra = "fork found in kitchen"
+significado = "se dice cuando alguien cuenta algo obvio"
+general = false
+
+[[termino]]
+palabra = "dragonbolseta"
+significado = "Dragon Ball mal dicho a propósito"
+general = false
+
+[[termino]]
+palabra = "chinkungunya"
+significado = "la enfermedad oficial del server, mal escrita a propósito"
+general = false
+
+[[termino]]
+palabra = "uwulock"
+significado = "castigo de broma que convierte en uwu todo lo que escribís"
+general = false
+
+[[termino]]
+palabra = "moggear"
+significado = "superar a alguien o algo: 'Somoto moggea a Managua'"
+general = false
+
+[[termino]]
+palabra = "pistacho contra napolitano"
+significado = "la guerra de sabores de helado del server"
+general = false
+
+[[termino]]
+palabra = "Hi-C té"
+significado = "bebida favorita del server; el de caja es el bueno"
+general = false

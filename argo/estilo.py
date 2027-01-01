@@ -86,11 +86,24 @@ def una_linea(texto: str) -> str:
 
 
 def _patron(termino: str) -> re.Pattern:
-    return re.compile(rf"(?<!\w){re.escape(plano(termino))}(?:s|es)?(?!\w)")
+    clave = plano(termino)
+    if clave.startswith("-"):  # terminación: "-wapp" aparece en "manowapp"
+        return re.compile(rf"(?<!\w)\w{{2,}}{re.escape(clave[1:])}s?(?!\w)")
+    if re.fullmatch(r"\w{3,}ear", clave):  # verbo: "moggear" aparece en "moggea"
+        return re.compile(rf"(?<!\w){clave[:-2]}\w{{0,6}}(?!\w)")
+    return re.compile(rf"(?<!\w){re.escape(clave)}(?:s|es)?(?!\w)")
+
+
+# Palabras reales, a menudo de temas serios, que no son el chiste de "-cidio".
+_PALABRAS_REALES = re.compile(
+    r"(sui|homi|geno|femi|femini|infanti|parri|matri|filici|fili|fratri|magni|regi|tirani|uxori|eco|dei)cidios?"
+)
 
 
 def aparece(termino: str, texto_plano: str) -> bool:
-    return bool(_patron(termino).search(texto_plano))
+    return any(
+        not _PALABRAS_REALES.fullmatch(m.group()) for m in _patron(termino).finditer(texto_plano)
+    )
 
 
 def limpiar(texto: str, nombres: set[str]) -> str:
@@ -102,13 +115,13 @@ def limpiar(texto: str, nombres: set[str]) -> str:
     return una_linea(texto)
 
 
-def armar_glosario(terminos: list[Termino], texto: str, maximo: int, generales: int) -> str:
-    """Primero lo que aparece en la conversación y después unos pocos generales."""
+def armar_glosario(terminos: list[Termino], texto: str, maximo: int) -> str:
+    """Los generales van siempre; los demás, solo si aparecen en la conversación."""
     texto = plano(texto)
-    presentes = [t for t in terminos if aparece(t.termino, texto)]
-    extra = [t for t in terminos if t.general and t not in presentes][:generales]
+    generales = [t for t in terminos if t.general]
+    presentes = [t for t in terminos if not t.general and aparece(t.termino, texto)]
     lineas = [ENCABEZADO]
-    for t in presentes + extra:
+    for t in generales + presentes:
         linea = json.dumps({t.termino: t.significado}, ensure_ascii=False)
         if estimar_tokens("\n".join([*lineas, linea])) <= maximo:
             lineas.append(linea)
@@ -220,6 +233,7 @@ class Jerga:
             -- Huella de lo rechazado u olvidado: sirve para no volver a proponerlo
             -- sin conservar el texto.
             CREATE TABLE IF NOT EXISTS descartados (huella TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS cargas (servidor INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS revisiones (servidor INTEGER PRIMARY KEY, fecha REAL NOT NULL);
             """
         )
@@ -262,6 +276,23 @@ class Jerga:
                 ).lastrowid
         except sqlite3.IntegrityError:
             return None
+
+    def cargar_inicial(self, servidor: int, terminos) -> int | None:
+        """Carga la jerga inicial ya aprobada, una sola vez. None si ya se había cargado.
+
+        Respeta lo que ya exista, esté pendiente o se haya descartado.
+        """
+        if self._db.execute("SELECT 1 FROM cargas WHERE servidor = ?", (servidor,)).fetchone():
+            return None
+        nuevos = {plano(t): (t, s, g) for t, s, g in terminos if not self.conocido(servidor, t)}
+        with self._db:
+            self._db.executemany(
+                "INSERT INTO terminos (servidor, clave, termino, significado, aprobado, general, fecha)"
+                " VALUES (?, ?, ?, ?, 1, ?, ?)",
+                [(servidor, c, t, s, g, self._reloj()) for c, (t, s, g) in nuevos.items()],
+            )
+            self._db.execute("INSERT INTO cargas VALUES (?)", (servidor,))
+        return len(nuevos)
 
     def aprobar(self, id_: int, general: bool) -> Termino | None:
         """None si ya no estaba pendiente. Reemplaza la definición anterior si había."""

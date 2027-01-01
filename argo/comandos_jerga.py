@@ -87,6 +87,11 @@ class ComandosJerga:
             comando.guild_only = True
             tree.add_command(comando)
 
+    def cargar_inicial(self, servidor: int) -> None:
+        nuevos = self.base.cargar_inicial(servidor, self._bot.config.jerga_inicial)
+        if nuevos is not None:
+            log.info("Jerga inicial cargada: %d términos", nuevos)
+
     async def _permitido(self, interaccion: discord.Interaction, admin: bool = False) -> bool:
         if interaccion.guild_id is None or not self._bot.canal_permitido(interaccion.channel):
             motivo = "No estoy habilitado en este canal."

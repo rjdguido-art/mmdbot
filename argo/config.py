@@ -38,7 +38,7 @@ class Config:
     conversacion_segundos: float
     base_jerga: Path
     jerga_tokens: int
-    jerga_generales: int
+    jerga_inicial: tuple[tuple[str, str, bool], ...]  # (palabra, significado, general)
     jerga_dias: float
     jerga_propuestas: int
     jerga_canal: int
@@ -61,6 +61,19 @@ def _secreto(nombre: str) -> str:
 
 def _canal(valor):
     return valor if isinstance(valor, int) else valor.lstrip("#").lower()
+
+
+def _jerga_inicial(ruta: Path) -> tuple[tuple[str, str, bool], ...]:
+    try:
+        datos = tomllib.loads(ruta.read_text(encoding="utf-8"))
+        return tuple(
+            (" ".join(t["palabra"].split()), " ".join(t["significado"].split()), t["general"])
+            for t in datos.get("termino", [])
+        )
+    except KeyError as e:
+        raise ErrorConfig(f"Falta {e} en un término de {ruta.name}") from e
+    except tomllib.TOMLDecodeError as e:
+        raise ErrorConfig(f"{ruta.name}: {e}") from e
 
 
 def cargar(ruta: str | Path = "config.toml") -> Config:
@@ -109,7 +122,7 @@ def cargar(ruta: str | Path = "config.toml") -> Config:
             conversacion_segundos=minutos * 60,
             base_jerga=raiz / jerga["base"],
             jerga_tokens=jerga["tokens"],
-            jerga_generales=jerga["generales"],
+            jerga_inicial=_jerga_inicial(raiz / jerga["inicial"]),
             jerga_dias=jerga["dias"],
             jerga_propuestas=jerga["propuestas"],
             jerga_canal=jerga["canal_propuestas"],
