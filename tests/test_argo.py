@@ -299,3 +299,15 @@ def test_bot_filtra_y_responde(claves, tmp_path):
             await bot._estado(inter)
             assert esperado in inter.response.send_message.call_args.args[0]
     asyncio.run(correr())
+
+
+def test_arranque_no_espera_el_registro_de_comandos(claves, tmp_path):
+    async def correr():
+        from dataclasses import replace
+        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db"))
+        bot.tree.sync = AsyncMock(side_effect=asyncio.Event().wait)  # nunca termina
+        await asyncio.wait_for(bot.setup_hook(), 1)
+        await asyncio.sleep(0)
+        bot.tree.sync.assert_awaited_once()
+        await bot.close()
+    asyncio.run(correr())

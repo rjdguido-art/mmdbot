@@ -59,7 +59,7 @@ class Argo(discord.Client):
             )
         )
         self._sesion: aiohttp.ClientSession | None = None
-        self._trabajador: asyncio.Task | None = None
+        self._tareas: list[asyncio.Task] = []
 
     async def setup_hook(self) -> None:
         c = self.config
@@ -68,12 +68,22 @@ class Argo(discord.Client):
             c.modelos, c.orden, Limites(self.uso), self.uso, ClienteLLM(self._sesion),
             c.tokens_salida, c.espera_maxima,
         )
-        self._trabajador = asyncio.create_task(self._atender())
-        await self.tree.sync()
+        # Registrar los comandos va aparte: si Discord lo limita por reinicios
+        # seguidos, puede tardar, y Argo no debe quedarse sin conectar por eso.
+        self._tareas = [
+            asyncio.create_task(self._atender()),
+            asyncio.create_task(self._registrar_comandos()),
+        ]
+
+    async def _registrar_comandos(self) -> None:
+        try:
+            await self.tree.sync()
+        except (discord.DiscordException, aiohttp.ClientError, OSError):
+            log.exception("No pude registrar los comandos")
 
     async def close(self) -> None:
-        if self._trabajador:
-            self._trabajador.cancel()
+        for tarea in self._tareas:
+            tarea.cancel()
         await super().close()
         if self._sesion:
             await self._sesion.close()
