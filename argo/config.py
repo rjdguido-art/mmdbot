@@ -1,0 +1,101 @@
+"""Lee config.toml y las claves de .env."""
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+USOS = ("charla", "resumen", "dificil")
+
+
+class ErrorConfig(Exception):
+    """La configuración está incompleta o mal escrita."""
+
+
+@dataclass(frozen=True)
+class Modelo:
+    nombre: str
+    id: str
+    url: str
+    clave: str = field(repr=False)
+    por_minuto: int
+    por_dia: int
+    tokens_minuto: int
+    tokens_dia: int
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Config:
+    token_discord: str = field(repr=False)
+    canales: frozenset  # IDs (int) y nombres (str)
+    mensajes_historial: int
+    cola_maxima: int
+    prompt: str
+    tokens_entrada: int
+    tokens_entrada_dificil: int
+    tokens_salida: int
+    espera_maxima: float
+    base_uso: Path
+    modelos: dict[str, Modelo]
+    orden: dict[str, list[str]]
+
+
+def _secreto(nombre: str) -> str:
+    valor = os.environ.get(nombre, "").strip()
+    if not valor:
+        raise ErrorConfig(f"Falta {nombre} en el archivo .env")
+    return valor
+
+
+def _canal(valor):
+    return valor if isinstance(valor, int) else valor.lstrip("#").lower()
+
+
+def cargar(ruta: str | Path = "config.toml") -> Config:
+    ruta = Path(ruta).resolve()
+    raiz = ruta.parent
+    load_dotenv(raiz / ".env")
+    try:
+        datos = tomllib.loads(ruta.read_text(encoding="utf-8"))
+        modelos = {}
+        for nombre, m in datos["modelos"].items():
+            proveedor = datos["proveedores"][m["proveedor"]]
+            modelos[nombre] = Modelo(
+                nombre=nombre,
+                id=m["id"],
+                url=proveedor["url"].rstrip("/"),
+                clave=_secreto(proveedor["clave_env"]),
+                por_minuto=m["por_minuto"],
+                por_dia=m["por_dia"],
+                tokens_minuto=m["tokens_minuto"],
+                tokens_dia=m["tokens_dia"],
+                extra=m.get("extra", {}),
+            )
+        orden = {uso: datos["orden"][uso] for uso in USOS}
+        for uso, nombres in orden.items():
+            if not nombres or any(n not in modelos for n in nombres):
+                raise ErrorConfig(f"[orden] {uso} está vacío o usa un modelo que no existe")
+        discord, respuesta = datos["discord"], datos["respuesta"]
+        if not discord["canales"]:
+            raise ErrorConfig("[discord] canales está vacío")
+        return Config(
+            token_discord=_secreto("DISCORD_TOKEN"),
+            canales=frozenset(_canal(c) for c in discord["canales"]),
+            mensajes_historial=discord["mensajes_historial"],
+            cola_maxima=discord["cola_maxima"],
+            prompt=(raiz / respuesta["prompt"]).read_text(encoding="utf-8").strip(),
+            tokens_entrada=respuesta["tokens_entrada"],
+            tokens_entrada_dificil=respuesta["tokens_entrada_dificil"],
+            tokens_salida=respuesta["tokens_salida"],
+            espera_maxima=respuesta["espera_maxima"],
+            base_uso=raiz / datos["uso"]["base"],
+            modelos=modelos,
+            orden=orden,
+        )
+    except KeyError as e:
+        raise ErrorConfig(f"Falta {e} en {ruta.name}") from e
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise ErrorConfig(str(e)) from e

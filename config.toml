@@ -1,0 +1,58 @@
+# Aquí no van claves: esas viven en .env.
+
+[discord]
+# Lista de canales permitidos, por ID. Argo ignora todo lo demás y no manda
+# nada de otros canales al modelo. Para agregar uno: [ID1, ID2]
+canales = [1588618154823655546]
+mensajes_historial = 15     # cuántos mensajes anteriores mira, como máximo
+cola_maxima = 10            # menciones en espera antes de decir que está lleno
+
+[respuesta]
+prompt = "prompts/argo.md"
+tokens_entrada = 1500           # contexto normal
+tokens_entrada_dificil = 3000   # contexto para preguntas difíciles
+tokens_salida = 700
+espera_maxima = 60              # segundos que aguanta un mensaje si no hay cuota
+
+[uso]
+base = "datos/uso.db"
+
+# Cualquier API compatible con OpenAI.
+[proveedores.groq]
+url = "https://api.groq.com/openai/v1"
+clave_env = "GROQ_API_KEY"
+
+# Orden de preferencia por tipo de mensaje. Si uno falla, sigue el próximo.
+[orden]
+charla  = ["qwen", "gpt-oss-120b", "gpt-oss-20b"]
+resumen = ["gpt-oss-20b", "gpt-oss-120b", "qwen"]
+dificil = ["gpt-oss-120b", "qwen", "gpt-oss-20b"]
+
+# Límites: confirmarlos en https://console.groq.com/settings/limits
+# "extra" se manda tal cual en la solicitud.
+[modelos.qwen]
+id = "qwen/qwen3.8-27b"
+proveedor = "groq"
+por_minuto = 10
+por_dia = 100
+tokens_minuto = 8000
+tokens_dia = 200000
+extra = { reasoning_effort = "none" }
+
+[modelos.gpt-oss-20b]
+id = "openai/gpt-oss-20b"
+proveedor = "groq"
+por_minuto = 10
+por_dia = 100
+tokens_minuto = 8000
+tokens_dia = 200000
+extra = { reasoning_effort = "low", include_reasoning = false }
+
+[modelos.gpt-oss-120b]
+id = "openai/gpt-oss-120b"
+proveedor = "groq"
+por_minuto = 10
+por_dia = 100
+tokens_minuto = 8000
+tokens_dia = 200000
+extra = { reasoning_effort = "low", include_reasoning = false }

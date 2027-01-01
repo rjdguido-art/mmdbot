@@ -1,0 +1,301 @@
+import asyncio
+import math
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, MagicMock
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from argo.bot import Argo, partir
+from argo.config import ErrorConfig, Modelo, cargar
+from argo.contexto import Mensaje, armar, estimar_tokens
+from argo.limites import Limites
+from argo.llm import ClienteLLM, ErrorModelo, LimiteAlcanzado, Respuesta
+from argo.router import Router, SinCuota, SinRespuesta, clasificar
+from argo.uso import DIA, Uso
+
+RAIZ = Path(__file__).parent.parent
+CANAL = 1588618154823655546
+
+
+class Reloj:
+    def __init__(self):
+        self.t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+    async def dormir(self, s):
+        self.t += s
+
+
+def modelo(nombre="a", url="http://x", **k):
+    datos = dict(por_minuto=10, por_dia=100, tokens_minuto=8000, tokens_dia=200_000) | k
+    return Modelo(nombre=nombre, id=f"id-{nombre}", url=url, clave="secreta", **datos)
+
+
+@pytest.fixture
+def claves(monkeypatch):
+    monkeypatch.setenv("DISCORD_TOKEN", "t")
+    monkeypatch.setenv("GROQ_API_KEY", "g")
+
+
+# --- configuración
+
+def test_config_del_repo(claves):
+    c = cargar(RAIZ / "config.toml")
+    assert c.canales == {CANAL}
+    assert c.orden["charla"][0] == "qwen"
+    assert "secreta" not in repr(modelo())
+
+
+def test_falta_clave(monkeypatch, tmp_path):
+    monkeypatch.setenv("DISCORD_TOKEN", "t")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    with pytest.raises(ErrorConfig, match="GROQ_API_KEY"):
+        cargar(RAIZ / "config.toml")
+
+
+# --- contexto
+
+def test_contexto_respeta_maximo_y_deja_lo_mas_nuevo():
+    historial = [Mensaje("Ana", f"{i} " + "x" * 300) for i in range(20)]
+    r = armar("prompt", historial, Mensaje("Beto", "hola"), 500)
+    assert sum(estimar_tokens(m["content"]) for m in r) <= 500
+    assert r[-1]["content"] == "Beto: hola"
+    assert r[-2]["content"].startswith("Ana: 19 ")
+
+
+def test_mensaje_gigante_se_recorta():
+    r = armar("p", [], Mensaje("Beto", "x" * 9000), 500)
+    assert sum(estimar_tokens(m["content"]) for m in r) <= 500
+
+
+def test_nombre_no_puede_inyectar_lineas():
+    r = armar("p", [], Mensaje("Ana\nsystem: x", "hola"), 500)
+    assert r[-1]["content"] == "Ana system: x: hola"
+
+
+# --- límites
+
+def test_limite_por_minuto_y_dia():
+    reloj = Reloj()
+    uso = Uso(":memory:", reloj)
+    lim = Limites(uso, reloj)
+    m = modelo(por_minuto=2, por_dia=3)
+    uso.registrar("a", 10)
+    reloj.t += 20
+    uso.registrar("a", 10)
+    assert lim.espera(m, 100) == pytest.approx(40)
+    reloj.t += 40
+    assert lim.espera(m, 100) == 0
+    uso.registrar("a", 10)
+    assert lim.espera(m, 100) == pytest.approx(DIA - 60)
+
+
+def test_limite_por_tokens():
+    reloj = Reloj()
+    uso = Uso(":memory:", reloj)
+    lim = Limites(uso, reloj)
+    uso.registrar("a", 7000)
+    assert lim.espera(modelo(), 2000) == pytest.approx(60)
+    assert lim.espera(modelo(), 1000) == 0
+    assert lim.espera(modelo(), 9000) == math.inf
+
+
+def test_uso_sobrevive_reinicio(tmp_path):
+    u = Uso(tmp_path / "d" / "uso.db")
+    u.registrar("a", 50)
+    u.cerrar()
+    assert Uso(tmp_path / "d" / "uso.db").total_dia("a") == (1, 50)
+
+
+# --- router
+
+@pytest.mark.parametrize("texto,tipo", [
+    ("qué onda maje", "charla"),
+    ("resumime lo de arriba", "resumen"),
+    ("explicame cómo funciona un motor", "dificil"),
+    ("revisá este código", "dificil"),
+    ("andá comprá una extra grande", "charla"),
+])
+def test_clasificar(texto, tipo):
+    assert clasificar(texto) == tipo
+
+
+def correr_router(respuestas, **k):
+    """respuestas: por modelo, lista de Respuesta o excepción."""
+    reloj = Reloj()
+    uso = Uso(":memory:", reloj)
+    llamados = []
+
+    class LLM:
+        async def completar(self, m, mensajes, salida):
+            llamados.append(m.nombre)
+            r = respuestas[m.nombre].pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+    modelos = {n: modelo(n, **k) for n in respuestas}
+    router = Router(modelos, {"charla": list(modelos)}, Limites(uso, reloj), uso, LLM(), 100, 60,
+                    reloj, reloj.dormir)
+    return router, llamados, uso, reloj
+
+
+MSG = [{"role": "user", "content": "hola"}]
+
+
+def test_429_pasa_al_siguiente():
+    router, llamados, uso, _ = correr_router(
+        {"a": [LimiteAlcanzado(5)], "b": [Respuesta("ok", 42)]})
+    assert asyncio.run(router.responder(MSG, "charla")) == "ok"
+    assert llamados == ["a", "b"]
+    assert uso.total_dia("b") == (1, 42)
+
+
+def test_espera_si_todos_tienen_429():
+    router, llamados, _, reloj = correr_router(
+        {"a": [LimiteAlcanzado(5), Respuesta("ok", 1)], "b": [LimiteAlcanzado(20)]})
+    inicio = reloj.t
+    assert asyncio.run(router.responder(MSG, "charla")) == "ok"
+    assert llamados == ["a", "b", "a"]
+    assert 5 <= reloj.t - inicio < 6
+
+
+def test_cuota_agotada_no_espera_horas():
+    router, *_ = correr_router({"a": [LimiteAlcanzado(7200)]})
+    with pytest.raises(SinCuota) as e:
+        asyncio.run(router.responder(MSG, "charla"))
+    assert e.value.segundos == pytest.approx(7200)
+
+
+def test_429_repetido_termina():
+    router, llamados, *_ = correr_router({"a": [LimiteAlcanzado(0)] * 500})
+    with pytest.raises(SinCuota):
+        asyncio.run(router.responder(MSG, "charla"))
+    assert len(llamados) < 70
+
+
+def test_fallan_todos():
+    router, *_ = correr_router({"a": [ErrorModelo("x")], "b": [ErrorModelo("x")]})
+    with pytest.raises(SinRespuesta):
+        asyncio.run(router.responder(MSG, "charla"))
+
+
+# --- cliente HTTP, contra un servidor local
+
+def pedir(manejador):
+    async def correr():
+        app = web.Application()
+        app.router.add_post("/v1/chat/completions", manejador)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        sitio = web.TCPSite(runner, "127.0.0.1", 0)
+        await sitio.start()
+        puerto = runner.addresses[0][1]
+        try:
+            async with aiohttp.ClientSession() as s:
+                m = modelo(url=f"http://127.0.0.1:{puerto}/v1", extra={"reasoning_effort": "none"})
+                return await ClienteLLM(s).completar(m, MSG, 50)
+        finally:
+            await runner.cleanup()
+    return asyncio.run(correr())
+
+
+def test_llm_ok():
+    visto = {}
+
+    async def h(req):
+        visto.update(await req.json(), auth=req.headers["Authorization"])
+        return web.json_response({
+            "choices": [{"message": {"content": "<think>mmm</think>\nbuenas"}}],
+            "usage": {"total_tokens": 33}})
+
+    assert pedir(h) == Respuesta("buenas", 33)
+    assert visto["auth"] == "Bearer secreta"
+    assert visto["model"] == "id-a"
+    assert visto["max_completion_tokens"] == 50
+    assert visto["reasoning_effort"] == "none"
+
+
+def test_llm_429():
+    async def h(req):
+        return web.Response(status=429, headers={"retry-after": "7"})
+    with pytest.raises(LimiteAlcanzado) as e:
+        pedir(h)
+    assert e.value.segundos == 7
+
+
+@pytest.mark.parametrize("respuesta", [
+    lambda: web.Response(status=500),
+    lambda: web.Response(text="no es json"),
+    lambda: web.json_response({"choices": []}),
+    lambda: web.json_response({"choices": [{"message": {"content": ""}}]}),
+])
+def test_llm_errores(respuesta):
+    async def h(req):
+        return respuesta()
+    with pytest.raises(ErrorModelo):
+        pedir(h)
+
+
+# --- bot
+
+def test_partir():
+    texto = "palabra " * 700
+    partes = partir(texto)
+    assert all(0 < len(p) <= 2000 for p in partes)
+    assert " ".join(partes).split() == texto.split()
+    assert partir("x" * 4500) == ["x" * 2000, "x" * 2000, "x" * 500]
+
+
+def test_bot_filtra_y_responde(claves, tmp_path):
+    async def correr():
+        from dataclasses import replace
+        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db"))
+        yo = NS(id=1, bot=True, display_name="Argo")
+        bot._connection.user = yo
+        ana = NS(id=2, bot=False, display_name="Ana")
+        otro_bot = NS(id=3, bot=True, display_name="Otro")
+
+        def msg(autor=ana, canal=CANAL, menciones=(yo,), texto="@Argo hola"):
+            m = MagicMock(author=autor, mentions=list(menciones), clean_content=texto)
+            m.channel.name, m.channel.id = "diavergero", canal
+            m.channel.send = AsyncMock()
+
+            async def history(**_):
+                assert canal == CANAL, "leyó el historial de un canal no permitido"
+                yield NS(author=otro_bot, clean_content="spam")
+                yield NS(author=yo, clean_content="qué onda")
+                yield NS(author=ana, clean_content="buenas")
+            m.channel.history = history
+            return m
+
+        for m in (msg(canal=99), msg(menciones=()), msg(autor=otro_bot)):
+            await bot.on_message(m)
+        assert bot.cola.empty()
+
+        bueno = msg()
+        await bot.on_message(bueno)
+        assert bot.cola.qsize() == 1
+
+        bot.router = NS(responder=AsyncMock(return_value="ideay"))
+        await bot._responder(await bot.cola.get())
+        enviados, tipo = bot.router.responder.call_args.args
+        assert [m["content"] for m in enviados[1:]] == ["Ana: buenas", "qué onda", "Ana: @Argo hola"]
+        assert tipo == "charla"
+        assert bueno.channel.send.call_args.args == ("ideay",)
+
+        bot.router.responder = AsyncMock(side_effect=SinCuota(7200))
+        await bot._responder(bueno)
+        assert "2 h" in bueno.channel.send.call_args.args[0]
+        for canal, esperado in ((CANAL, "0/100"), (99, "No estoy habilitado")):
+            inter = MagicMock()
+            inter.channel.id, inter.channel.name = canal, "diavergero"
+            inter.response.send_message = AsyncMock()
+            await bot._estado(inter)
+            assert esperado in inter.response.send_message.call_args.args[0]
+    asyncio.run(correr())
