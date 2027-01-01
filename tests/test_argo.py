@@ -48,7 +48,7 @@ def claves(monkeypatch):
 
 def test_config_del_repo(claves):
     c = cargar(RAIZ / "config.toml")
-    assert c.canales == {CANAL}
+    assert c.canales == {CANAL, 1569771516613230803, 1569795916854984907}
     assert c.orden["charla"][0] == "qwen"
     assert "secreta" not in repr(modelo())
 

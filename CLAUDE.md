@@ -17,7 +17,7 @@ Bot que vive en un servidor de Discord de amigos. Responde cuando lo mencionan, 
 - Memoria en SQLite, con búsqueda de texto FTS5. Nada de Postgres por ahora.
 - Un router elige un solo modelo por mensaje. No hay debate entre modelos por defecto.
 - Modo conversación: tras responderle a alguien, Argo le sigue contestando sin mención por un rato (`[conversacion]` en `config.toml`).
-- El bot de Discord es nuevo. Lee y responde solo en los canales de la lista `canales` de `config.toml` (por ahora, uno).
+- El bot de Discord es nuevo. Lee y responde solo en los canales de la lista `canales` de `config.toml`.
 
 ## Modelos en Groq
 
