@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 
 import aiohttp
 import discord
@@ -11,6 +12,7 @@ from .config import Config
 from .contexto import Mensaje, armar
 from .limites import Limites
 from .llm import ClienteLLM
+from .personas import LimitePersonas
 from .router import Router, SinCuota, SinRespuesta, clasificar
 from .uso import Uso
 
@@ -37,7 +39,9 @@ def partir(texto: str, maximo: int = MAXIMO_DISCORD) -> list[str]:
 
 
 def duracion(segundos: float) -> str:
-    minutos = max(1, round(segundos / 60))
+    if segundos < 60:
+        return f"{math.ceil(segundos)} s"
+    minutos = round(segundos / 60)
     return f"{minutos} min" if minutos < 60 else f"{round(minutos / 60)} h"
 
 
@@ -51,6 +55,7 @@ class Argo(discord.Client):
         )
         self.config = config
         self.uso = Uso(config.base_uso)
+        self.personas = LimitePersonas(config.persona_segundos, config.persona_por_dia)
         self.cola: asyncio.Queue[discord.Message] = asyncio.Queue(config.cola_maxima)
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(
@@ -110,10 +115,20 @@ class Argo(discord.Client):
             (getattr(canal, "name", None) or "").lower() in self.config.canales
         )
 
+    def _me_mencionan(self, mensaje: discord.Message) -> bool:
+        # Discord sugiere el rol del bot con el mismo nombre, y es fácil elegir ese.
+        rol = mensaje.guild.self_role
+        return self.user in mensaje.mentions or (rol is not None and rol in mensaje.role_mentions)
+
     async def on_message(self, mensaje: discord.Message) -> None:
         if mensaje.author.bot or mensaje.guild is None or not self._permitido(mensaje.channel):
             return
-        if self.user not in mensaje.mentions:
+        if not self._me_mencionan(mensaje):
+            return
+        espera, avisar = self.personas.revisar(mensaje.author.id)
+        if espera:
+            if avisar:
+                await self._enviar(mensaje, f"Suave, maje, llegaste a tu límite. Probá en {duracion(espera)}.")
             return
         try:
             self.cola.put_nowait(mensaje)

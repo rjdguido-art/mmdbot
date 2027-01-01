@@ -8,11 +8,12 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from argo.bot import Argo, partir
+from argo.bot import Argo, duracion, partir
 from argo.config import ErrorConfig, Modelo, cargar
 from argo.contexto import Mensaje, armar, estimar_tokens
 from argo.limites import Limites
 from argo.llm import ClienteLLM, ErrorModelo, LimiteAlcanzado, Respuesta
+from argo.personas import LimitePersonas
 from argo.router import Router, SinCuota, SinRespuesta, clasificar
 from argo.uso import DIA, Uso
 
@@ -262,7 +263,7 @@ def test_bot_filtra_y_responde(claves, tmp_path):
         otro_bot = NS(id=3, bot=True, display_name="Otro")
 
         def msg(autor=ana, canal=CANAL, menciones=(yo,), texto="@Argo hola"):
-            m = MagicMock(author=autor, mentions=list(menciones), clean_content=texto)
+            m = MagicMock(author=autor, mentions=list(menciones), role_mentions=[], clean_content=texto)
             m.channel.name, m.channel.id = "diavergero", canal
             m.channel.send = AsyncMock()
 
@@ -311,3 +312,74 @@ def test_arranque_no_espera_el_registro_de_comandos(claves, tmp_path):
         bot.tree.sync.assert_awaited_once()
         await bot.close()
     asyncio.run(correr())
+
+
+# --- límite por persona
+
+def test_limite_persona_espera_y_un_solo_aviso():
+    reloj = Reloj()
+    lim = LimitePersonas(15, 25, reloj)
+    assert lim.revisar(1) == (0, False)
+    reloj.t += 5
+    assert lim.revisar(1) == (10, True)
+    assert lim.revisar(1) == (10, False)
+    assert lim.revisar(2) == (0, False)  # cada persona por su cuenta
+    reloj.t += 10
+    assert lim.revisar(1) == (0, False)
+    assert lim.revisar(1) == (15, True)  # el aviso se rearma
+
+
+def test_limite_persona_por_dia():
+    reloj = Reloj()
+    lim = LimitePersonas(15, 25, reloj)
+    for _ in range(25):
+        assert lim.revisar(1) == (0, False)
+        reloj.t += 15
+    espera, avisar = lim.revisar(1)
+    assert espera == DIA - 25 * 15 and avisar
+    reloj.t += 60
+    assert lim.revisar(1)[1] is False
+    reloj.t += espera - 60
+    assert lim.revisar(1) == (0, False)
+
+
+def test_duracion():
+    assert [duracion(s) for s in (0.2, 14.1, 90, 7200)] == ["1 s", "15 s", "2 min", "2 h"]
+
+
+def test_mencion_por_rol_y_limite_en_el_bot(claves, tmp_path):
+    async def correr():
+        from dataclasses import replace
+        c = cargar(RAIZ / "config.toml")
+        assert (c.persona_segundos, c.persona_por_dia) == (15, 25)
+        bot = Argo(replace(c, base_uso=tmp_path / "u.db"))
+        bot._connection.user = NS(id=1, bot=True)
+        rol, otro = object(), object()
+
+        def msg(roles, rol_propio=rol, autor=2):
+            m = MagicMock(author=NS(id=autor, bot=False), mentions=[], role_mentions=roles)
+            m.guild.self_role = rol_propio
+            m.channel.id = CANAL
+            m.channel.send = AsyncMock()
+            return m
+
+        await bot.on_message(msg([otro]))
+        await bot.on_message(msg([], rol_propio=None))
+        assert bot.cola.empty()
+
+        await bot.on_message(msg([rol]))
+        assert bot.cola.qsize() == 1
+
+        segundo, tercero = msg([rol]), msg([rol])
+        await bot.on_message(segundo)
+        await bot.on_message(tercero)
+        assert bot.cola.qsize() == 1
+        segundo.channel.send.assert_awaited_once()
+        tercero.channel.send.assert_not_awaited()
+    asyncio.run(correr())
+
+
+def test_requirements_igual_a_pyproject():
+    import tomllib
+    proyecto = tomllib.loads((RAIZ / "pyproject.toml").read_text())["project"]
+    assert (RAIZ / "requirements.txt").read_text().split() == proyecto["dependencies"]

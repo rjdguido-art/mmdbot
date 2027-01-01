@@ -7,6 +7,11 @@ canales = [1588618154823655546]
 mensajes_historial = 15     # cuántos mensajes anteriores mira, como máximo
 cola_maxima = 10            # menciones en espera antes de decir que está lleno
 
+# Para que una sola persona no se gaste la cuota de todos.
+[limite_persona]
+segundos = 15   # un mensaje cada tantos segundos
+por_dia = 25    # en 24 horas
+
 [respuesta]
 prompt = "prompts/argo.md"
 tokens_entrada = 1500           # contexto normal
