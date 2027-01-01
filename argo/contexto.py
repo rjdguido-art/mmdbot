@@ -23,9 +23,17 @@ def _formato(m: Mensaje) -> dict:
     return {"role": "user", "content": f"{autor}: {m.texto}"}
 
 
-def armar(prompt: str, historial: list[Mensaje], actual: Mensaje, maximo: int) -> list[dict]:
-    """historial va del más viejo al más nuevo. El mensaje actual siempre entra."""
-    libre = maximo - estimar_tokens(prompt)
+def armar(
+    prompt: str, historial: list[Mensaje], actual: Mensaje, maximo: int, glosario: str = ""
+) -> list[dict]:
+    """historial va del más viejo al más nuevo. El mensaje actual siempre entra.
+
+    El glosario va como dato del usuario, no como sistema: lo escribió gente del servidor.
+    """
+    base = [{"role": "system", "content": prompt}]
+    if glosario:
+        base.append({"role": "user", "content": glosario})
+    libre = maximo - sum(estimar_tokens(m["content"]) for m in base)
     ultimo = _formato(actual)
     ultimo["content"] = ultimo["content"][: max(0, (libre - 4) * 3)]
     libre -= estimar_tokens(ultimo["content"])
@@ -40,4 +48,4 @@ def armar(prompt: str, historial: list[Mensaje], actual: Mensaje, maximo: int) -
             break
         libre -= costo
         elegidos.append(dato)
-    return [{"role": "system", "content": prompt}, *reversed(elegidos), ultimo]
+    return [*base, *reversed(elegidos), ultimo]

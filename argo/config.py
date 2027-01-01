@@ -36,6 +36,12 @@ class Config:
     persona_segundos: float
     persona_por_dia: int
     conversacion_segundos: float
+    base_jerga: Path
+    jerga_tokens: int
+    jerga_generales: int
+    jerga_dias: float
+    jerga_propuestas: int
+    jerga_canal: int
     prompt: str
     tokens_entrada: int
     tokens_entrada_dificil: int
@@ -88,6 +94,9 @@ def cargar(ruta: str | Path = "config.toml") -> Config:
         minutos = datos["conversacion"]["minutos"]
         if minutos < 0:
             raise ErrorConfig("[conversacion] minutos no puede ser negativo")
+        jerga = datos["jerga"]
+        if jerga["dias"] < 0:
+            raise ErrorConfig("[jerga] dias no puede ser negativo")
         if not discord["canales"]:
             raise ErrorConfig("[discord] canales está vacío")
         return Config(
@@ -98,7 +107,15 @@ def cargar(ruta: str | Path = "config.toml") -> Config:
             persona_segundos=persona["segundos"],
             persona_por_dia=persona["por_dia"],
             conversacion_segundos=minutos * 60,
-            prompt=(raiz / respuesta["prompt"]).read_text(encoding="utf-8").strip(),
+            base_jerga=raiz / jerga["base"],
+            jerga_tokens=jerga["tokens"],
+            jerga_generales=jerga["generales"],
+            jerga_dias=jerga["dias"],
+            jerga_propuestas=jerga["propuestas"],
+            jerga_canal=jerga["canal_propuestas"],
+            prompt="\n\n".join(
+                (raiz / archivo).read_text(encoding="utf-8").strip() for archivo in respuesta["prompts"]
+            ),
             tokens_entrada=respuesta["tokens_entrada"],
             tokens_entrada_dificil=respuesta["tokens_entrada_dificil"],
             tokens_salida=respuesta["tokens_salida"],

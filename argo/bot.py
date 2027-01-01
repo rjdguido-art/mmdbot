@@ -9,9 +9,11 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from .comandos_jerga import PREFIJO, ComandosJerga
 from .config import Config
 from .contexto import Mensaje, armar
 from .conversacion import Clave, Conversaciones, es_despedida
+from .estilo import Jerga, armar_glosario
 from .limites import Limites
 from .llm import ClienteLLM
 from .personas import LimitePersonas
@@ -56,6 +58,9 @@ def duracion(segundos: float) -> str:
 
 
 class Argo(discord.Client):
+    partir = staticmethod(partir)
+    duracion = staticmethod(duracion)
+
     def __init__(self, config: Config):
         intents = discord.Intents(guilds=True, guild_messages=True, message_content=True)
         super().__init__(
@@ -76,6 +81,8 @@ class Argo(discord.Client):
                 name="estado", description="Modelo en uso y cuota gastada", callback=self._estado
             )
         )
+        self.jerga = ComandosJerga(self, Jerga(config.base_jerga))
+        self.jerga.registrar(self.tree)
         self._sesion: aiohttp.ClientSession | None = None
         self._tareas: list[asyncio.Task] = []
 
@@ -92,6 +99,8 @@ class Argo(discord.Client):
             asyncio.create_task(self._atender()),
             asyncio.create_task(self._registrar_comandos()),
         ]
+        if c.jerga_dias:
+            self._tareas.append(asyncio.create_task(self.jerga.cada_semana()))
 
     async def _registrar_comandos(self) -> None:
         try:
@@ -114,7 +123,7 @@ class Argo(discord.Client):
             )
             log.warning("Todavía no estoy en ningún servidor. Invitame con: %s", url)
         for servidor in self.guilds:
-            canales = [c for c in servidor.text_channels if self._permitido(c)]
+            canales = [c for c in servidor.text_channels if self.canal_permitido(c)]
             if not canales:
                 log.warning("En %s no veo ninguno de los canales configurados", servidor.name)
             for canal in canales:
@@ -123,7 +132,7 @@ class Argo(discord.Client):
                 else:
                     log.warning("Me faltan permisos en #%s de %s", canal.name, servidor.name)
 
-    def _permitido(self, canal) -> bool:
+    def canal_permitido(self, canal) -> bool:
         return canal.id in self.config.canales or (
             (getattr(canal, "name", None) or "").lower() in self.config.canales
         )
@@ -134,7 +143,7 @@ class Argo(discord.Client):
         return self.user in mensaje.mentions or (rol is not None and rol in mensaje.role_mentions)
 
     async def on_message(self, mensaje: discord.Message) -> None:
-        if mensaje.author.bot or mensaje.guild is None or not self._permitido(mensaje.channel):
+        if mensaje.author.bot or mensaje.guild is None or not self.canal_permitido(mensaje.channel):
             return
         clave = (mensaje.channel.id, mensaje.author.id)
         mencionado = self._me_mencionan(mensaje)
@@ -224,12 +233,17 @@ class Argo(discord.Client):
                 historial = [
                     self._convertir(m)
                     async for m in mensaje.channel.history(limit=c.mensajes_historial, before=mensaje)
-                    if m.id not in ids and (not m.author.bot or m.author == self.user)
+                    if m.id not in ids and self._sirve_de_contexto(m)
                 ]
                 historial.reverse()
                 maximo = c.tokens_entrada if tipo == "charla" else c.tokens_entrada_dificil
+                glosario = armar_glosario(
+                    self.jerga.base.aprobados(mensaje.guild.id),
+                    "\n".join(m.texto for m in [*historial, actual]),
+                    c.jerga_tokens, c.jerga_generales,
+                )
                 texto = await self.router.responder(
-                    armar(c.prompt, historial, actual, maximo), tipo
+                    armar(c.prompt, historial, actual, maximo, glosario), tipo
                 )
                 respondio = True
         except SinCuota as e:
@@ -240,6 +254,11 @@ class Argo(discord.Client):
         if respondio:
             self.conversaciones.abrir((mensaje.channel.id, mensaje.author.id), pedido.recibido)
 
+    def _sirve_de_contexto(self, m: discord.Message) -> bool:
+        if m.author == self.user:
+            return not m.clean_content.startswith(PREFIJO)
+        return not m.author.bot
+
     def _convertir(self, m: discord.Message) -> Mensaje:
         return Mensaje(m.author.display_name, m.clean_content, m.author == self.user)
 
@@ -249,7 +268,7 @@ class Argo(discord.Client):
             await mensaje.channel.send(parte, reference=referencia if i == 0 else None)
 
     async def _estado(self, interaccion: discord.Interaction) -> None:
-        permitido = interaccion.channel is not None and self._permitido(interaccion.channel)
+        permitido = interaccion.channel is not None and self.canal_permitido(interaccion.channel)
         texto = self.texto_estado() if permitido else "No estoy habilitado en este canal."
         await interaccion.response.send_message(texto, ephemeral=True)
 

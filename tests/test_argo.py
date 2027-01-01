@@ -257,7 +257,7 @@ def test_partir():
 def test_bot_filtra_y_responde(claves, tmp_path):
     async def correr():
         from dataclasses import replace
-        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db"))
+        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db", base_jerga=tmp_path / "j.db"))
         yo = NS(id=1, bot=True, display_name="Argo")
         bot._connection.user = yo
         ana = NS(id=2, bot=False, display_name="Ana")
@@ -266,6 +266,7 @@ def test_bot_filtra_y_responde(claves, tmp_path):
         def msg(autor=ana, canal=CANAL, menciones=(yo,), texto="@Argo hola"):
             m = MagicMock(author=autor, mentions=list(menciones), role_mentions=[], clean_content=texto)
             m.channel.name, m.channel.id = "diavergero", canal
+            m.guild.id = 7
             m.channel.send = AsyncMock()
 
             async def history(**_):
@@ -306,7 +307,7 @@ def test_bot_filtra_y_responde(claves, tmp_path):
 def test_arranque_no_espera_el_registro_de_comandos(claves, tmp_path):
     async def correr():
         from dataclasses import replace
-        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db"))
+        bot = Argo(replace(cargar(RAIZ / "config.toml"), base_uso=tmp_path / "u.db", base_jerga=tmp_path / "j.db"))
         bot.tree.sync = AsyncMock(side_effect=asyncio.Event().wait)  # nunca termina
         await asyncio.wait_for(bot.setup_hook(), 1)
         await asyncio.sleep(0)
@@ -353,7 +354,7 @@ def test_mencion_por_rol_y_limite_en_el_bot(claves, tmp_path):
         from dataclasses import replace
         c = cargar(RAIZ / "config.toml")
         assert (c.persona_segundos, c.persona_por_dia) == (15, 25)
-        bot = Argo(replace(c, base_uso=tmp_path / "u.db"))
+        bot = Argo(replace(c, base_uso=tmp_path / "u.db", base_jerga=tmp_path / "j.db"))
         bot._connection.user = NS(id=1, bot=True)
         rol, otro = object(), object()
 
@@ -425,7 +426,7 @@ class Charla:
 
     def __init__(self, tmp_path, **cambios):
         from dataclasses import replace
-        opciones = dict(base_uso=tmp_path / "u.db", persona_segundos=0.2) | cambios
+        opciones = dict(base_uso=tmp_path / "u.db", base_jerga=tmp_path / "j.db", persona_segundos=0.2) | cambios
         self.bot = Argo(replace(cargar(RAIZ / "config.toml"), **opciones))
         self.argo = NS(id=1, bot=True, display_name="Argo")
         self.ana = NS(id=2, bot=False, display_name="Ana")
@@ -440,7 +441,7 @@ class Charla:
                       role_mentions=list(roles), mention_everyone=todos, reference=None)
         m.id = len(self.historial) + 100
         m.is_system.return_value = False
-        m.channel.id = CANAL
+        m.channel.id, m.guild.id = CANAL, 7
         if responde_a:
             m.reference = NS(resolved=NS(author=responde_a))
 

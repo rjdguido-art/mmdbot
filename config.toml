@@ -18,11 +18,21 @@ por_dia = 25    # en 24 horas
 minutos = 2
 
 [respuesta]
-prompt = "prompts/argo.md"
-tokens_entrada = 1500           # contexto normal
+prompts = ["prompts/argo.md", "prompts/servidor.md"]   # se unen en este orden
+tokens_entrada = 1900           # contexto normal, con hasta 400 de jerga
 tokens_entrada_dificil = 3000   # contexto para preguntas difíciles
 tokens_salida = 700
 espera_maxima = 60              # segundos que aguanta un mensaje si no hay cuota
+
+# Jerga aprendida en el servidor. No entrena modelos: son definiciones aprobadas
+# por un admin que se agregan al contexto.
+[jerga]
+base = "datos/jerga.db"
+tokens = 400        # máximo de jerga por respuesta
+generales = 5       # términos generales que van aunque no aparezcan en la charla
+dias = 7            # cada cuánto propone términos nuevos; 0 apaga la tarea
+propuestas = 5      # máximo de propuestas cada vez
+canal_propuestas = 1588618154823655546
 
 [uso]
 base = "datos/uso.db"

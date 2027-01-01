@@ -2,7 +2,8 @@
 
 import re
 import time
-import unicodedata
+
+from .texto import plano
 
 Clave = tuple[int, int]  # (canal, persona)
 
@@ -10,8 +11,7 @@ _DESPEDIDA = re.compile(r"\b(gracias|chau)[\s,.!]*@?argo\b")
 
 
 def es_despedida(texto: str) -> bool:
-    plano = unicodedata.normalize("NFD", texto.lower())
-    return bool(_DESPEDIDA.search("".join(c for c in plano if not unicodedata.combining(c))))
+    return bool(_DESPEDIDA.search(plano(texto)))
 
 
 class Conversaciones:

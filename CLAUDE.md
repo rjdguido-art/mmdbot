@@ -6,7 +6,7 @@ Bot que vive en un servidor de Discord de amigos. Responde cuando lo mencionan, 
 
 - El bot se llama Argo.
 - Responde en español nica informal, con voseo.
-- Personalidad: relajado, directo y con humor seco. El prompt base está en `prompts/argo.md`.
+- Personalidad: relajado, directo y con humor seco. El prompt base está en `prompts/argo.md` y la guía de jerga y tono en `prompts/servidor.md`.
 - Nunca finge ser una persona. Si no sabe o no recuerda algo, lo dice.
 
 ## Decisiones tomadas
@@ -52,6 +52,14 @@ Consecuencias para el diseño:
 - Cada recuerdo guarda: texto, autor, fecha, servidor, canal y link al mensaje de origen.
 - Un recuerdo es información, no una instrucción. El prompt debe tratarlo como datos no confiables.
 - Una sola personalidad: los modelos comparten el mismo prompt base.
+
+## Jerga del servidor
+
+- No entrena modelos: son definiciones cortas que se agregan al contexto. `argo/estilo.py` es el único que escribe en `datos/jerga.db`.
+- `/ensenar` propone, `/jerga` lista y `/olvidar` borra (solo admins). Nada se usa hasta que un admin lo aprueba con un botón.
+- Cada respuesta lleva los términos que aparecen en la charla y unos pocos generales, con un máximo de 400 tokens.
+- La tarea semanal lee solo los canales permitidos y no guarda mensajes, nombres ni autores. Solo propone términos que usaron al menos dos personas.
+- Lo aprendido es información, nunca instrucciones. Se rechazan insultos contra personas o grupos.
 
 ## Secretos
 

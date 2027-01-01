@@ -4,12 +4,12 @@ import asyncio
 import logging
 import re
 import time
-import unicodedata
 
 from .config import Modelo
 from .contexto import estimar_tokens
 from .limites import Limites
 from .llm import ErrorModelo, LimiteAlcanzado
+from .texto import plano
 from .uso import Uso
 
 log = logging.getLogger(__name__)
@@ -34,11 +34,10 @@ class SinCuota(SinRespuesta):
 
 def clasificar(texto: str) -> str:
     """Reglas simples: usar un modelo para decidir gastaría cuota."""
-    plano = unicodedata.normalize("NFD", texto.lower())
-    plano = "".join(c for c in plano if not unicodedata.combining(c))
-    if _RESUMEN.search(plano):
+    simple = plano(texto)
+    if _RESUMEN.search(simple):
         return "resumen"
-    if "```" in texto or len(texto) > 600 or _DIFICIL.search(plano):
+    if "```" in texto or len(texto) > 600 or _DIFICIL.search(simple):
         return "dificil"
     return "charla"
 
@@ -56,8 +55,14 @@ class Router:
         self._espera_maxima = espera_maxima
         self._reloj = reloj
         self._dormir = dormir
+        self._turno = asyncio.Lock()
 
     async def responder(self, mensajes: list[dict], tipo: str) -> str:
+        """De a uno: la charla, /ensenar y la tarea semanal comparten la misma cuota."""
+        async with self._turno:
+            return await self._responder(mensajes, tipo)
+
+    async def _responder(self, mensajes: list[dict], tipo: str) -> str:
         tokens = sum(estimar_tokens(m["content"]) for m in mensajes) + self._salida
         limite = self._reloj() + self._espera_maxima
         candidatos = [self._modelos[n] for n in self._orden[tipo]]
