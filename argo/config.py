@@ -35,6 +35,7 @@ class Config:
     cola_maxima: int
     persona_segundos: float
     persona_por_dia: int
+    conversacion_segundos: float
     prompt: str
     tokens_entrada: int
     tokens_entrada_dificil: int
@@ -84,6 +85,9 @@ def cargar(ruta: str | Path = "config.toml") -> Config:
         persona = datos["limite_persona"]
         if persona["segundos"] < 0 or persona["por_dia"] < 1:
             raise ErrorConfig("[limite_persona] segundos no puede ser negativo y por_dia debe ser 1 o más")
+        minutos = datos["conversacion"]["minutos"]
+        if minutos < 0:
+            raise ErrorConfig("[conversacion] minutos no puede ser negativo")
         if not discord["canales"]:
             raise ErrorConfig("[discord] canales está vacío")
         return Config(
@@ -93,6 +97,7 @@ def cargar(ruta: str | Path = "config.toml") -> Config:
             cola_maxima=discord["cola_maxima"],
             persona_segundos=persona["segundos"],
             persona_por_dia=persona["por_dia"],
+            conversacion_segundos=minutos * 60,
             prompt=(raiz / respuesta["prompt"]).read_text(encoding="utf-8").strip(),
             tokens_entrada=respuesta["tokens_entrada"],
             tokens_entrada_dificil=respuesta["tokens_entrada_dificil"],

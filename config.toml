@@ -12,6 +12,11 @@ cola_maxima = 10            # menciones en espera antes de decir que está lleno
 segundos = 15   # un mensaje cada tantos segundos
 por_dia = 25    # en 24 horas
 
+# Después de responderle a alguien, Argo le sigue contestando en ese canal sin
+# que lo mencione, hasta que pase este tiempo sin que le escriba. 0 lo apaga.
+[conversacion]
+minutos = 2
+
 [respuesta]
 prompt = "prompts/argo.md"
 tokens_entrada = 1500           # contexto normal

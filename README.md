@@ -1,6 +1,6 @@
 # mmdbot
 
-Argo, un bot de IA para un servidor de Discord de amigos. Responde cuando lo mencionan en los canales permitidos. El diseño y las reglas están en [CLAUDE.md](CLAUDE.md).
+Argo, un bot de IA para un servidor de Discord de amigos. Responde cuando lo mencionan en los canales permitidos y sigue la conversación con esa persona por 2 minutos. El diseño y las reglas están en [CLAUDE.md](CLAUDE.md).
 
 ## Configurarlo
 

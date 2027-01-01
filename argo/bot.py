@@ -1,8 +1,9 @@
-"""Conexión con Discord: menciones, cola y /estado."""
+"""Conexión con Discord: menciones, conversaciones, cola y /estado."""
 
 import asyncio
 import logging
 import math
+from dataclasses import dataclass
 
 import aiohttp
 import discord
@@ -10,6 +11,7 @@ from discord import app_commands
 
 from .config import Config
 from .contexto import Mensaje, armar
+from .conversacion import Clave, Conversaciones, es_despedida
 from .limites import Limites
 from .llm import ClienteLLM
 from .personas import LimitePersonas
@@ -20,6 +22,14 @@ log = logging.getLogger(__name__)
 
 MAXIMO_DISCORD = 2000
 PERMISOS = discord.Permissions(view_channel=True, send_messages=True, read_message_history=True)
+
+
+@dataclass(frozen=True)
+class Pedido:
+    """Uno o más mensajes seguidos de una persona, que llevan una sola respuesta."""
+
+    mensajes: list[discord.Message]
+    recibido: float
 
 
 def partir(texto: str, maximo: int = MAXIMO_DISCORD) -> list[str]:
@@ -56,7 +66,10 @@ class Argo(discord.Client):
         self.config = config
         self.uso = Uso(config.base_uso)
         self.personas = LimitePersonas(config.persona_segundos, config.persona_por_dia)
-        self.cola: asyncio.Queue[discord.Message] = asyncio.Queue(config.cola_maxima)
+        self.conversaciones = Conversaciones(config.conversacion_segundos)
+        self._pendientes: dict[Clave, list[discord.Message]] = {}
+        self._juntando: dict[Clave, asyncio.Task] = {}
+        self.cola: asyncio.Queue[Pedido] = asyncio.Queue(config.cola_maxima)
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(
             app_commands.Command(
@@ -87,7 +100,7 @@ class Argo(discord.Client):
             log.exception("No pude registrar los comandos")
 
     async def close(self) -> None:
-        for tarea in self._tareas:
+        for tarea in [*self._tareas, *self._juntando.values()]:
             tarea.cancel()
         await super().close()
         if self._sesion:
@@ -123,47 +136,109 @@ class Argo(discord.Client):
     async def on_message(self, mensaje: discord.Message) -> None:
         if mensaje.author.bot or mensaje.guild is None or not self._permitido(mensaje.channel):
             return
-        if not self._me_mencionan(mensaje):
+        clave = (mensaje.channel.id, mensaje.author.id)
+        mencionado = self._me_mencionan(mensaje)
+        if self.conversaciones.abierta(clave) or clave in self._pendientes:
+            if not mencionado and not self._es_para_mi(mensaje):
+                return
+            if es_despedida(mensaje.clean_content):
+                self._despedir(clave)
+                return
+            self.conversaciones.renovar(clave)
+            if clave in self._pendientes:
+                self._pendientes[clave].append(mensaje)
+                return
+            persona = mensaje.author.id
+            if self.personas.espera_corta(persona) and not self.personas.espera_dia(persona):
+                self._pendientes[clave] = [mensaje]
+                self._juntando[clave] = asyncio.create_task(self._juntar(clave))
+                return
+        elif not mencionado:
             return
+        await self._encolar([mensaje])
+
+    def _es_para_mi(self, mensaje: discord.Message) -> bool:
+        """En una conversación: ¿este mensaje sin mención sigue siendo para Argo?"""
+        if mensaje.is_system() or not mensaje.clean_content.strip():
+            return False
+        if mensaje.mention_everyone or mensaje.role_mentions:
+            return False
+        conocidos = {self.user.id, mensaje.author.id}
+        if any(u.id not in conocidos for u in mensaje.mentions):
+            return False
+        if mensaje.reference is None:
+            return True
+        # Si no se sabe a quién le responde, mejor no meterse.
+        autor = getattr(mensaje.reference.resolved, "author", None)
+        return autor is not None and autor.id in conocidos
+
+    def _despedir(self, clave: Clave) -> None:
+        self.conversaciones.cerrar(clave)
+        self._pendientes.pop(clave, None)
+        if tarea := self._juntando.pop(clave, None):
+            tarea.cancel()
+
+    async def _juntar(self, clave: Clave) -> None:
+        """Espera a que se cumpla la pausa y manda todo lo acumulado como un solo pedido."""
+        persona = clave[1]
+        while espera := self.personas.espera_corta(persona):
+            await asyncio.sleep(espera)
+        self._juntando.pop(clave, None)
+        try:
+            await self._encolar(self._pendientes.pop(clave))
+        except discord.DiscordException:
+            log.exception("No pude atender mensajes juntados")
+
+    async def _encolar(self, mensajes: list[discord.Message]) -> None:
+        mensaje = mensajes[-1]
         espera, avisar = self.personas.revisar(mensaje.author.id)
         if espera:
             if avisar:
                 await self._enviar(mensaje, f"Suave, maje, llegaste a tu límite. Probá en {duracion(espera)}.")
             return
         try:
-            self.cola.put_nowait(mensaje)
+            self.cola.put_nowait(Pedido(mensajes, self.conversaciones.ahora()))
         except asyncio.QueueFull:
             await self._enviar(mensaje, "Tengo la cola llena, maje. Probá en un ratito.")
 
     async def _atender(self) -> None:
         """Un mensaje a la vez: así la cuota se calcula sin carreras."""
         while True:
-            mensaje = await self.cola.get()
+            pedido = await self.cola.get()
             try:
-                await self._responder(mensaje)
+                await self._responder(pedido)
             except Exception:
                 log.exception("No pude atender un mensaje")
 
-    async def _responder(self, mensaje: discord.Message) -> None:
+    async def _responder(self, pedido: Pedido) -> None:
         c = self.config
+        mensaje = pedido.mensajes[-1]
+        ids = {m.id for m in pedido.mensajes}
+        actual = Mensaje(
+            mensaje.author.display_name, "\n".join(m.clean_content for m in pedido.mensajes)
+        )
+        respondio = False
         try:
             async with mensaje.channel.typing():
-                tipo = clasificar(mensaje.clean_content)
+                tipo = clasificar(actual.texto)
                 historial = [
                     self._convertir(m)
                     async for m in mensaje.channel.history(limit=c.mensajes_historial, before=mensaje)
-                    if not m.author.bot or m.author == self.user
+                    if m.id not in ids and (not m.author.bot or m.author == self.user)
                 ]
                 historial.reverse()
                 maximo = c.tokens_entrada if tipo == "charla" else c.tokens_entrada_dificil
                 texto = await self.router.responder(
-                    armar(c.prompt, historial, self._convertir(mensaje), maximo), tipo
+                    armar(c.prompt, historial, actual, maximo), tipo
                 )
+                respondio = True
         except SinCuota as e:
             texto = f"Se me acabó la cuota por ahora. Probá en {duracion(e.segundos)}."
         except SinRespuesta:
             texto = "Los modelos no me están respondiendo. Probá más tarde."
         await self._enviar(mensaje, texto)
+        if respondio:
+            self.conversaciones.abrir((mensaje.channel.id, mensaje.author.id), pedido.recibido)
 
     def _convertir(self, m: discord.Message) -> Mensaje:
         return Mensaje(m.author.display_name, m.clean_content, m.author == self.user)

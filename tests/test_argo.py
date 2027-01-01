@@ -8,9 +8,10 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from argo.bot import Argo, duracion, partir
+from argo.bot import Argo, Pedido, duracion, partir
 from argo.config import ErrorConfig, Modelo, cargar
 from argo.contexto import Mensaje, armar, estimar_tokens
+from argo.conversacion import Conversaciones, es_despedida
 from argo.limites import Limites
 from argo.llm import ClienteLLM, ErrorModelo, LimiteAlcanzado, Respuesta
 from argo.personas import LimitePersonas
@@ -269,9 +270,9 @@ def test_bot_filtra_y_responde(claves, tmp_path):
 
             async def history(**_):
                 assert canal == CANAL, "leyó el historial de un canal no permitido"
-                yield NS(author=otro_bot, clean_content="spam")
-                yield NS(author=yo, clean_content="qué onda")
-                yield NS(author=ana, clean_content="buenas")
+                yield NS(id=11, author=otro_bot, clean_content="spam")
+                yield NS(id=12, author=yo, clean_content="qué onda")
+                yield NS(id=13, author=ana, clean_content="buenas")
             m.channel.history = history
             return m
 
@@ -291,7 +292,7 @@ def test_bot_filtra_y_responde(claves, tmp_path):
         assert bueno.channel.send.call_args.args == ("ideay",)
 
         bot.router.responder = AsyncMock(side_effect=SinCuota(7200))
-        await bot._responder(bueno)
+        await bot._responder(Pedido([bueno], 0))
         assert "2 h" in bueno.channel.send.call_args.args[0]
         for canal, esperado in ((CANAL, "0/100"), (99, "No estoy habilitado")):
             inter = MagicMock()
@@ -383,3 +384,204 @@ def test_requirements_igual_a_pyproject():
     import tomllib
     proyecto = tomllib.loads((RAIZ / "pyproject.toml").read_text())["project"]
     assert (RAIZ / "requirements.txt").read_text().split() == proyecto["dependencies"]
+
+
+# --- modo conversación
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("gracias Argo", True), ("¡Muchas gracias, @Argo!", True), ("CHAU ARGO", True),
+    ("gracias", False), ("argo, contame algo", False), ("gracias Argos", False),
+])
+def test_es_despedida(texto, esperado):
+    assert es_despedida(texto) is esperado
+
+
+def test_conversacion_vence_renueva_y_cierra():
+    reloj = Reloj()
+    c = Conversaciones(120, reloj)
+    k = (1, 2)
+    assert not c.abierta(k)
+    c.abrir(k, reloj.t)
+    reloj.t += 119
+    assert c.abierta(k) and not c.abierta((1, 3)) and not c.abierta((9, 2))
+    c.renovar(k)
+    reloj.t += 119
+    assert c.abierta(k)
+    reloj.t += 1
+    assert not c.abierta(k)
+
+    recibido = reloj.t
+    reloj.t += 1
+    c.cerrar(k)
+    c.abrir(k, recibido)  # respuesta que ya venía en camino
+    assert not c.abierta(k)
+    reloj.t += 1
+    c.abrir(k, reloj.t)
+    assert c.abierta(k)
+
+
+class Charla:
+    """Un Argo con Discord y Groq simulados, para probar conversaciones."""
+
+    def __init__(self, tmp_path, **cambios):
+        from dataclasses import replace
+        opciones = dict(base_uso=tmp_path / "u.db", persona_segundos=0.2) | cambios
+        self.bot = Argo(replace(cargar(RAIZ / "config.toml"), **opciones))
+        self.argo = NS(id=1, bot=True, display_name="Argo")
+        self.ana = NS(id=2, bot=False, display_name="Ana")
+        self.beto = NS(id=3, bot=False, display_name="Beto")
+        self.bot._connection.user = self.argo
+        self.bot.router = NS(responder=AsyncMock(return_value="ideay"))
+        self.enviados = []
+        self.historial = []
+
+    def msg(self, texto, autor=None, menciones=(), roles=(), responde_a=None, todos=False):
+        m = MagicMock(author=autor or self.ana, clean_content=texto, mentions=list(menciones),
+                      role_mentions=list(roles), mention_everyone=todos, reference=None)
+        m.id = len(self.historial) + 100
+        m.is_system.return_value = False
+        m.channel.id = CANAL
+        if responde_a:
+            m.reference = NS(resolved=NS(author=responde_a))
+
+        async def send(contenido, **_):
+            self.enviados.append(contenido)
+
+        async def history(**_):
+            for viejo in reversed(self.historial):
+                if viejo.id < m.id:
+                    yield viejo
+        m.channel.send, m.channel.history = send, history
+        self.historial.append(m)
+        return m
+
+    async def dice(self, texto, **k):
+        await self.bot.on_message(self.msg(texto, **k))
+
+    async def atender(self):
+        """Responde todo lo que haya en cola y dice cuántos pedidos eran."""
+        n = 0
+        while not self.bot.cola.empty():
+            await self.bot._responder(self.bot.cola.get_nowait())
+            n += 1
+        return n
+
+    async def iniciar(self):
+        await self.dice("@Argo hola", menciones=[self.argo])
+        assert await self.atender() == 1
+
+    def ultimo_enviado_al_modelo(self):
+        return [m["content"] for m in self.bot.router.responder.call_args.args[0]]
+
+
+def test_conversacion_sigue_sin_mencion_solo_con_esa_persona(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        await c.dice("hola a todos")
+        assert await c.atender() == 0
+        await c.iniciar()
+        await asyncio.sleep(0.25)
+        await c.dice("yo también", autor=c.beto)
+        assert await c.atender() == 0
+        await c.dice("¿y vos qué hacés?")
+        assert await c.atender() == 1
+        assert c.ultimo_enviado_al_modelo()[-1] == "Ana: ¿y vos qué hacés?"
+    asyncio.run(correr())
+
+
+def test_conversacion_ignora_lo_dirigido_a_otros(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        await c.iniciar()
+        await asyncio.sleep(0.25)
+        await c.dice("@Beto mirá", menciones=[c.beto])
+        await c.dice("jaja sí", responde_a=c.beto)
+        await c.dice("@everyone ey", todos=True)
+        await c.dice("@mods vengan", roles=[object()])
+        await c.dice("")  # solo una imagen
+        borrado = c.msg("¿y esto?")
+        borrado.reference = NS(resolved=None)
+        await c.bot.on_message(borrado)
+        assert await c.atender() == 0 and not c.bot._pendientes
+        await c.dice("seguime contando", responde_a=c.argo)
+        assert await c.atender() == 1
+    asyncio.run(correr())
+
+
+def test_conversacion_junta_mensajes_sin_aviso(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        await c.iniciar()
+        for t in ("una cosa", "más bien dos", "@Argo decime"):
+            await c.dice(t, menciones=[c.argo] if "@" in t else [])
+        assert await c.atender() == 0
+        await asyncio.sleep(0.3)
+        assert await c.atender() == 1
+        assert c.enviados == ["ideay", "ideay"]
+        al_modelo = c.ultimo_enviado_al_modelo()
+        assert al_modelo[-1] == "Ana: una cosa\nmás bien dos\n@Argo decime"
+        assert not any("una cosa" in m for m in al_modelo[:-1])
+        assert not c.bot._pendientes and not c.bot._juntando
+    asyncio.run(correr())
+
+
+def test_despedida_cierra_y_descarta_lo_pendiente(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        await c.iniciar()
+        await c.dice("dale, buenísimo")
+        await c.dice("gracias Argo")
+        await asyncio.sleep(0.3)
+        await c.dice("sigo hablando con ustedes")
+        assert await c.atender() == 0
+        assert c.enviados == ["ideay"]
+        await c.iniciar()  # una mención la vuelve a abrir
+        assert c.bot.conversaciones.abierta((CANAL, c.ana.id))
+    asyncio.run(correr())
+
+
+def test_despedida_mientras_argo_contesta(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        await c.iniciar()
+        await asyncio.sleep(0.25)
+        await c.dice("otra pregunta")
+        await c.dice("chau Argo")
+        assert await c.atender() == 1
+        assert not c.bot.conversaciones.abierta((CANAL, c.ana.id))
+    asyncio.run(correr())
+
+
+def test_conversacion_respeta_limite_del_dia(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path, persona_por_dia=2)
+        await c.iniciar()
+        await c.dice("segundo")
+        await c.dice("junto con el segundo")
+        await asyncio.sleep(0.3)
+        assert await c.atender() == 1
+        await c.dice("tercero")
+        await c.dice("cuarto")
+        await asyncio.sleep(0.3)
+        assert await c.atender() == 0
+        assert len(c.enviados) == 3 and "límite" in c.enviados[-1]
+    asyncio.run(correr())
+
+
+def test_conversacion_apagada_con_cero(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path, conversacion_segundos=0)
+        await c.iniciar()
+        await asyncio.sleep(0.25)
+        await c.dice("¿seguís ahí?")
+        assert await c.atender() == 0
+    asyncio.run(correr())
+
+
+def test_sin_respuesta_del_modelo_no_abre_conversacion(claves, tmp_path):
+    async def correr():
+        c = Charla(tmp_path)
+        c.bot.router.responder = AsyncMock(side_effect=SinCuota(60))
+        await c.iniciar()
+        assert not c.bot.conversaciones.abierta((CANAL, c.ana.id))
+    asyncio.run(correr())
